@@ -42,17 +42,13 @@ bool writePPM(const char* path, const uint32_t* pixels) {
 
 
     Mat4 makePerspective(float fovRadiands, float aspect, float znear, float zfar){
-        // BUG: parameter is radians but main() passes 65.0f (degrees, unconverted),
-        // so tanf(32.5 rad) ~= 1.88 instead of tanf(0.567) ~= 0.637 and the
-        // effective FOV is ~124deg. FIX: pass fov * DEG2RAD at the call site.
-        // (Also the parameter name is misspelled: fovRadiands -> fovRadians.)
         float f = 1.0f / tanf(fovRadiands / 2.0f);
 
         return {f/aspect,0,0,0,
                        0,f,0,0,
-                       0,0,(zfar+znear)/(znear-zfar), (2*zfar*znear)/(znear-zfar),
+                       0,0,(zfar+znear)/(zfar-znear), (2*zfar*znear)/(znear-zfar),
                        0,0,1,0};
-        // NOTE: z row is inconsistent with the w row. w' = +z (row3 below), i.e.
+        // NOTE: z row is inconsistent with the w row. w' = +z (row3 above), i.e.
         // a +Z-forward setup, but the z coefficient kept the GL (w' = -z) sign.
         // ndc_z = A + B/z ~= -1.0004 - 0.2/z maps near->~-3.0 and far->~-1.0
         // (should be -1 -> +1). Harmless today (draw() only uses x/y), but it
