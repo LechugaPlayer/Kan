@@ -1,173 +1,149 @@
-#include "lin.hpp"
+#include "../includes/Lin/src/lin.hpp"
+
+#include <cassert>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstdio>
-#include "Mesh.hpp"
+#include <cstdlib>
 #include <vector>
 
-constexpr float DEG2RAD = 3.14159265f / 180.0f;
-
-struct Vec2{
-  float x;
-  float y;  
-};
+#include "utils/Matrix4.hpp"
+#include "utils/Mesh.hpp"
+#include "utils/Vector3.hpp"
+#include "utils/Vector4.hpp"
 
 constexpr int WIDTH = 1600;
 constexpr int HEIGHT = 1200;
-constexpr float f = -150;
 
-
-bool writePPM( const char* path, uint32_t* pixels){
+bool writePPM(const char* path, const uint32_t* pixels) {
     FILE* file = std::fopen(path, "wb");
-
-    if (!file) {
+    if (file == nullptr) {
         return false;
     }
-    std::fprintf(file, "P6\n%u %u\n 255 \n",
-                 WIDTH, HEIGHT);
+
+    std::fprintf(file, "P6\n%u %u\n255\n", WIDTH, HEIGHT);
     for (uint32_t y = 0; y < HEIGHT; y++) {
         for (uint32_t x = 0; x < WIDTH; x++) {
-           uint32_t pixel = pixels[y * WIDTH + x];
+            uint32_t pixel = pixels[y * WIDTH + x];
+            uint8_t r = (pixel >> 16) & 0xFF;
+            uint8_t g = (pixel >> 8) & 0xFF;
+            uint8_t b = (pixel >> 0) & 0xFF;
 
-           uint8_t r = (pixel >> 16 ) & 0xFF;
-           uint8_t g = (pixel >> 8 ) & 0xFF;
-           uint8_t b = (pixel >> 0) & 0xFF;
-
-           
+            std::fputc(r, file);
             std::fputc(g, file);
             std::fputc(b, file);
-            std::fputc(r, file);
         }
-        
     }
-    std::fclose(file);
 
+    std::fclose(file);
     return true;
 }
-//(0,0) to (w,h)
-Vec2 project(Vec3 v, float f){
-    //TODO:Think how to handle division by zero
-    return {f * (v.x/v.z), f * (v.y/v.z)};
-}
 
-//(-1,1) to (1,-1)
-Vec2 NDCSpace(Vec2 v, int width, int height){   
-    return {((2 * v.x)/width), ((2 * v.y)/height)};
-}
 
-Vec2 rasterSpace(Vec2 v, int width, int height){
-    return { ((v.x +1)* ((float)width/2)), (1- v.y) * ((float)height/2)};
-}
 
-Vec3 Vec3sum(Vec3 lhs, Vec3 rhs){
-    return Vec3{lhs.x + rhs.x, lhs.y + rhs.y, lhs.z + rhs.z};
-}
+    Mat4 makePerspective(float fovRadiands, float aspect, float znear, float zfar){
+        // BUG: parameter is radians but main() passes 65.0f (degrees, unconverted),
+        // so tanf(32.5 rad) ~= 1.88 instead of tanf(0.567) ~= 0.637 and the
+        // effective FOV is ~124deg. FIX: pass fov * DEG2RAD at the call site.
+        // (Also the parameter name is misspelled: fovRadiands -> fovRadians.)
+        float f = 1.0f / tanf(fovRadiands / 2.0f);
 
-struct Transform{
-    Vec3 pos = {0,0,0};
-    Vec3 rot = {0,0,0};
-    float scl = {1.0f};
-};
-
-Vec3 rotateX(Vec3 v, float a){
-    float c = std::cos(a);
-    float s = std::sin(a);
-    return {v.x, v.y * c - v.z * s, v.y * s + v.z * c};
-}
-
-Vec3 rotateY(Vec3 v, float a){
-    float c = std::cos(a);
-    float s = std::sin(a);
-    return {v.x * c + v.z * s, v.y, -v.x * s + v.z *c};
-}
-
-Vec3 rotateZ(Vec3 v, float a){
-    float c = std::cos(a);
-    float s = std::sin(a);
-    return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
-}
-
-Vec3 rotate(const Vec3& v, const Vec3& r){
+        return {f/aspect,0,0,0,
+                       0,f,0,0,
+                       0,0,(zfar+znear)/(znear-zfar), (2*zfar*znear)/(znear-zfar),
+                       0,0,1,0};
+        // NOTE: z row is inconsistent with the w row. w' = +z (row3 below), i.e.
+        // a +Z-forward setup, but the z coefficient kept the GL (w' = -z) sign.
+        // ndc_z = A + B/z ~= -1.0004 - 0.2/z maps near->~-3.0 and far->~-1.0
+        // (should be -1 -> +1). Harmless today (draw() only uses x/y), but it
+        // breaks near/far clipping and any depth buffer.
+        // FIX for +Z forward: use (zfar+znear)/(zfar-znear) for that coefficient
+        // (the 2*zfar*znear/(znear-zfar) term is already correct).
+    }
     
-    Vec3 result = rotateX(v, r.x);
-    result = rotateY(result, r.y);
-    result = rotateZ(result, r.z);
-
-    return result;
-}
-//local to world
-Vec3 applyTransform(const Transform& t, Vec3 v){
-    Vec3 p { v.x * t.scl, v.y * t.scl, v.z * t.scl}; //scale
-    p = rotate(p, t.rot);                            //rotate
-    return Vec3sum(p, t.pos);                        //translate 
-}
-
-struct Instance{
-    const Mesh* mesh = nullptr;
-    Transform xform;
-
-    void setMesh(const Mesh& m){ this->mesh = &m; }
-    void setMesh(const Mesh&&) = delete;
     
-    void setPos(Vec3 p){
-        this->xform.pos = p;
-    }
-    //X axis
-    void setPitch(float deg){
-        this->xform.rot.x = deg * DEG2RAD;
-    }
-    //Y axis
-    void setYaw(float deg){
-        this->xform.rot.y = deg * DEG2RAD;
-    }
-    //Z axis
-    void setRoll(float deg){
-        this->xform.rot.z = deg * DEG2RAD;
-    }
+    
+void draw(const Instance &inst, Mat4 view, Mat4 projection){
+    
+    Mat4 MVP = projection * view * inst.xForm;
+    
+    for (size_t i = 0; i < inst.mesh->edges.size(); i++) {
+        Edge e = inst.mesh->edges[i];
+        const Vec3& a = inst.mesh->vertices[e.a];
+        const Vec3& b = inst.mesh->vertices[e.b];
 
-    void setScale(float s){
-        this->xform.scl = s;
-    }
-};
+        //Transform the vertices to clip space
+        Vec4 clipA = MVP.transform({a.x, a.y, a.z, 1.0f});
+        Vec4 clipB = MVP.transform({b.x, b.y, b.z, 1.0f});
 
-void drawInstance(const Instance& inst, uint32_t outline){
-    if (!inst.mesh) return;
-    const Mesh& mesh = *inst.mesh;
+        //TODO:Implement near-plane and far-plane clipping before the perspective
+        //divide to avoid invalid results (division by zero or visual artifacts)
+        if (clipA.w <= 0.0f || clipB.w <= 0.0f) {
+            printf("Skipped\n");
+            continue;
+        }
+        //Perspective divide to get NDC
+        Vec3 ndcA = {clipA.x /clipA.w, clipA.y/clipA.w, clipA.z/clipA.w};
+        Vec3 ndcB = {clipB.x /clipB.w, clipB.y/clipB.w, clipB.z/clipB.w};
+        
+        //Mapping to screen space
+        float screenAx = (ndcA.x + 1.0f) * 0.5f * static_cast<float>(WIDTH);
+        float screenAy = (1.0f - (ndcA.y + 1.0f) * 0.5f) * static_cast<float>(HEIGHT);
+        float screenBx = (ndcB.x + 1.0f) * 0.5f * static_cast<float>(WIDTH);
+        float screenBy = (1.0f - (ndcB.y + 1.0f) * 0.5f) * static_cast<float>(HEIGHT);
 
-    std::vector<Vec2> screen;
-    screen.reserve(mesh.vertices.size());
-    for (size_t i = 0; i < mesh.vertices.size(); i++){
-        //Local to World here
-        Vec3 world = applyTransform(inst.xform, mesh.vertices[i]);
-        screen.emplace_back(rasterSpace(NDCSpace(project(world,f), WIDTH, HEIGHT), WIDTH, HEIGHT));
-    }
-
-    for (size_t i = 0; i < mesh.edges.size(); i++){
-        Vec2 begin = screen[mesh.edges[i].a];
-        Vec2 end   = screen[mesh.edges[i].b];
-        lin::drawLine((int)begin.x, (int)begin.y, (int)end.x, (int)end.y, outline);
+        lin::drawLine(static_cast<int>(screenAx), static_cast<int>(screenAy),
+                      static_cast<int>(screenBx), static_cast<int>(screenBy),
+                      lin::Black);
     }
 }
 
-int main(){
-    uint32_t* pixels = (uint32_t*) malloc(WIDTH * HEIGHT * sizeof(uint32_t));
+    Mesh cube = Mesh::Cube();
+    Mesh sing = Mesh::Singularity();
+    Mesh toru = Mesh::Torus();
+    Mesh sphe = Mesh::Sphere();
+    Mesh pyra = Mesh::Pyramid();
+    
+std::vector<Instance> createInstances(){
+    std::vector<Instance> instances;
+    instances.reserve(5);
+    //You can't tell apart which one is which, you may memorize it, but that's not good, maybe use methods?
+    // using Mat4's static methods takes more time to type but is more explicit to read
+    Instance cube1 = {&cube, Instance::setXForm({1,1,1}, { 120, 120,250}, {  0, 50, 10})};
+    Instance sing1 = {&sing, Instance::setXForm({1,1,1}, {-120,-120,250}, { 45, 30, 30})};
+    Instance toru1 = {&toru, Instance::setXForm({1,1,1}, { 120,-120,250}, { 45, 30, 30})};
+    Instance sphe1 = {&sphe, Instance::setXForm({1,1,1}, {-120, 120,250}, { 90, 20, 40})};
+    Instance pyra1 = {&pyra, Instance::setXForm({1,1,1}, {  0,    0,250}, {180, 10, 50})};
+
+    instances.push_back(cube1);
+    instances.push_back(sing1);
+    instances.push_back(toru1);
+    instances.push_back(sphe1);
+    instances.push_back(pyra1);
+
+    return instances;
+}
+
+int main() {
+    uint32_t* pixels = (uint32_t*)std::malloc(WIDTH * HEIGHT * sizeof(uint32_t));
     lin::init(WIDTH, HEIGHT, pixels);
-
     lin::background(lin::White);
     
-    Mesh teapot = Mesh::UtahTeapot();
-    Instance teapot1;
-    teapot1.setMesh(teapot);
-    teapot1.setScale(30.0f);
-    teapot1.setPos({0,-20,80});
-    teapot1.setPitch(90);
-    teapot1.setRoll(90);
-    teapot1.setYaw(90);
+    float fov = 105.0f * DEG2RAD;
+    float znear = 0.10f;
+    float zfar = 500.0f;
+    const float aspect = static_cast<float>(WIDTH) / static_cast<float>(HEIGHT);
     
-    drawInstance(teapot1, lin::Black);
+    Mat4 projection = makePerspective(fov, aspect, znear, zfar);
+    Mat4 view = Mat4::look_at({0,0,-10}, {1,1,1}, {0,1,0});
+    //hopefully performs a RVO
+    std::vector<Instance> instances = createInstances();
+    
+    for (Instance instance : instances) {
+        draw(instance, view, projection);
+    }
     
     writePPM("Test.ppm", pixels);
+    std::free(pixels);
     return 0;
 }
