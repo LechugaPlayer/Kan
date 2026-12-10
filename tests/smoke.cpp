@@ -81,7 +81,7 @@ int main(){
   const float half_pi = 1.57079632679f;
 
   const Mat4 id = Mat4::identity();
-  const Mat4 t  = Mat4::translation(1.0f, 2.0f, 3.0f);
+  const Mat4 t  = Mat4::translate(1.0f, 2.0f, 3.0f);
   const Mat4 s  = Mat4::scale(2.0f, 3.0f, 4.0f);
 
   check((id * t) == t, "identity * M == M");
@@ -108,6 +108,32 @@ int main(){
   edited(0, 3) = 7.0f;
   check(edited(0, 3) == 7.0f, "operator() reads/writes row-major");
   check(edited.m[3] == 7.0f, "operator() matches m[] layout");
+
+  // transform(Vec4) must agree with transform_point for an affine transform
+  {
+    const Mat4 m = Mat4::translate(1.0f, 2.0f, 3.0f)
+                 * Mat4::rotationZ(0.5f)
+                 * Mat4::scale(2.0f, 2.0f, 2.0f);
+    const Vec3 p{0.3f, -0.7f, 1.1f};
+    const Vec4 h = m.transform(Vec4{p.x, p.y, p.z, 1.0f});
+    const Vec3 q = m.transform_point(p);
+    check(Vec4{q.x, q.y, q.z, 1.0f}.approx_equal(h), "transform(Vec4) matches transform_point");
+    check(std::abs(h.w - 1.0f) < 0.0001f, "affine transform keeps homogeneous w == 1");
+  }
+
+  // look_at: +Z-forward, so the target lands in front (w > 0) without mirroring
+  {
+    const Vec3 eye{0.0f, 0.0f, -5.0f};
+    const Mat4 v = Mat4::look_at(eye, Vec3{0.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f});
+    check(v.transform_point(Vec3{}).approx_equal(Vec3{0.0f, 0.0f, 5.0f}),
+          "look_at positions the target in front of the camera");
+    check(v.transform_point(Vec3{1.0f, 0.0f, 0.0f}).approx_equal(Vec3{1.0f, 0.0f, 5.0f}),
+          "look_at keeps +X to the right");
+    check(v.transform_point(Vec3{0.0f, 1.0f, 0.0f}).approx_equal(Vec3{0.0f, 1.0f, 5.0f}),
+          "look_at keeps +Y up");
+    check(v.transform(Vec4{0.0f, 0.0f, 0.0f, 1.0f}).w > 0.0f,
+          "look_at gives points in front a positive w");
+  }
 
   const Mat3 id3 = Mat3::identity();
   const Mat3 s3  = Mat3::scale(2.0f, 3.0f, 4.0f);
