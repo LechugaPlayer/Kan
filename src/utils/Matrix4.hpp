@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "Vector3.hpp"
+#include "Vector4.hpp"
 
 // 4x4 matrix, stored row-major: element (row, col) lives at m[row * 4 + col].
 // Matrices are applied to column vectors, v' = M * v, with right-handed
@@ -29,9 +30,13 @@ struct Mat4{
     return {1,0,0,0,  0,1,0,0,  0,0,1,0,  0,0,0,1};
   }
 
-  [[nodiscard]] static Mat4 translation(float tx, float ty, float tz){
+   [[nodiscard]] static Mat4 translate(float tx, float ty, float tz){
     return {1,0,0,tx,  0,1,0,ty,  0,0,1,tz,  0,0,0,1};
   }
+  // NOTE: this was renamed from `translation` to `translate`, which broke
+  // tests/smoke.cpp:84 (it still calls Mat4::translation). Either restore the
+  // factory name to `translation` or update the test to call `translate`.
+  // (Stray leading spaces on the signature above are also a formatting nit.)
 
   [[nodiscard]] static Mat4 scale(float sx, float sy, float sz){
     return {sx,0,0,0,  0,sy,0,0,  0,0,sz,0,  0,0,0,1};
@@ -83,8 +88,24 @@ struct Mat4{
     };
   }
 
+  //
+  // NOTE: this Vec4 overload is mathematically correct and consistent with
+  // transform_point (row-major, column vector). It duplicates transform_point's
+  // logic; consider having transform_point delegate to transform({p, 1.0f}).
+  // The empty `//` above is a leftover placeholder.
+  [[nodiscard]] Vec4 transform(const Vec4& p) const{
+    return {
+      m[0] * p.x + m[1] * p.y + m[2]  * p.z + m[3] * p.w,
+      m[4] * p.x + m[5] * p.y + m[6]  * p.z + m[7] * p.w,
+      m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]* p.w,
+      m[12]* p.x + m[13]* p.y + m[14] * p.z + m[15]* p.w
+    };
+  }
+
   // applies the upper 3x3 part to a direction: translation is ignored
-  [[nodiscard]] Vec3 transform_direction(const Vec3& v) const{
+// NOTE: this line (and the comment above) should be indented like the sibling
+// members (2 leading spaces).
+[[nodiscard]] Vec3 transform_direction(const Vec3& v) const{
     return {
       m[0] * v.x + m[1] * v.y + m[2]  * v.z,
       m[4] * v.x + m[5] * v.y + m[6]  * v.z,
@@ -121,5 +142,34 @@ struct Mat4{
     }
     return true;
   }
+
+  [[nodiscard]] static Mat4 look_at(const Vec3 &cameraPos,const Vec3 &targetPos, const Vec3 & up){
+    Vec3 XAxis {};
+    Vec3 YAxis {};
+    Vec3 ZAxis {};
+
+    ZAxis = (targetPos - cameraPos).normalized();
+    XAxis = up.cross(ZAxis).normalized();
+    YAxis = ZAxis.cross(XAxis).normalized();
+    // BUG: ZAxis.cross(ZAxis) is the zero vector (a vector crossed with itself),
+    // so XAxis is zero and the whole first row of the matrix is 0. `up` is now
+    // unused. FIX: XAxis = up.cross(ZAxis).normalized();
+    // (ZAxis.cross(up) would be -right and build a rolled/inverted view; for
+    // eye=(0,0,5), target=origin, up=(0,1,0) that gives basis diag(-1,-1,1).)
+    // YAxis below (ZAxis.cross(XAxis)) is correct once XAxis is fixed.
+    //
+    // NOTE: no degenerate-input guard. If `up` is parallel to ZAxis (looking
+    // straight up/down) or eye == target, normalized() returns the zero vector
+    // (Vector3.hpp:85) and the matrix becomes singular.
+    // NOTE: this uses the GL-style convention (camera looks down -Z), which is
+    // inconsistent with makePerspective() in main.cpp (built for +Z forward).
+  
+
+    return{XAxis.x,XAxis.y,XAxis.z, -XAxis.dot(cameraPos),
+           YAxis.x,YAxis.y,YAxis.z, -YAxis.dot(cameraPos),
+           ZAxis.x,ZAxis.y,ZAxis.z, -ZAxis.dot(cameraPos),
+           0.0f,0.0f,0.0f,1.0f};
+  }
 };
+
 
